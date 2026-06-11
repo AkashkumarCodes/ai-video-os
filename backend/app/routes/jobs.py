@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 
 from app.registry import ServiceRegistry, get_registry
 from app.schemas.job import JobCreate, JobListResponse, JobResponse, JobWithLogsResponse
@@ -18,6 +18,7 @@ router = APIRouter(prefix="/v1/jobs", tags=["Jobs"])
 )
 async def create_job(
     body: JobCreate,
+    request: Request,
     registry: Annotated[ServiceRegistry, Depends(get_registry)],
 ) -> JobResponse:
     job = await registry.job_service.create_job(
@@ -27,6 +28,10 @@ async def create_job(
         priority=body.priority,
         max_retries=body.max_retries,
     )
+    queue = getattr(request.app.state, "queue", None)
+    if queue is not None:
+        await registry.session.commit()
+        await queue.enqueue(job.id)
     return JobResponse.model_validate(job)
 
 
@@ -79,7 +84,39 @@ async def get_job(
 )
 async def retry_job(
     job_id: str,
+    request: Request,
     registry: Annotated[ServiceRegistry, Depends(get_registry)],
 ) -> JobResponse:
     job = await registry.job_service.retry_job(job_id)
+    queue = getattr(request.app.state, "queue", None)
+    if queue is not None:
+        await registry.session.commit()
+        await queue.enqueue(job.id)
     return JobResponse.model_validate(job)
+
+
+@router.post(
+    "/{job_id}/cancel",
+    response_model=JobResponse,
+    summary="Cancel a pending or running job",
+)
+async def cancel_job(
+    job_id: str,
+    registry: Annotated[ServiceRegistry, Depends(get_registry)],
+) -> JobResponse:
+    job = await registry.job_service.cancel_job(job_id)
+    return JobResponse.model_validate(job)
+
+
+@router.delete(
+    "/{job_id}",
+    summary="Delete a job and its logs",
+    status_code=status.HTTP_200_OK,
+)
+async def delete_job(
+    job_id: str,
+    registry: Annotated[ServiceRegistry, Depends(get_registry)],
+) -> dict:
+    await registry.job_service.delete_job(job_id)
+    return {"success": True, "job_id": job_id}
+

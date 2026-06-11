@@ -112,6 +112,44 @@ class WorkerManager:
         """True if worker tasks are active."""
         return bool(self._tasks) and not all(t.done() for t in self._tasks)
 
+    async def recover_pending_jobs(self, session_factory: Callable | None = None) -> int:
+        """Re-enqueue all jobs in PENDING status after a server restart.
+
+        On startup the in-memory queue is empty, but the DB may have jobs
+        left in pending state from before the previous shutdown.  This method
+        queries for those jobs and pushes their IDs back onto the queue.
+
+        Returns:
+            Count of job IDs re-enqueued.
+        """
+        factory = session_factory or self._session_factory
+        from app.constants import JobStatus
+        from app.registry import create_registry
+
+        count = 0
+        async with factory() as session:
+            try:
+                registry = create_registry(session)
+                svc = registry.job_service
+                # Also reset any jobs stuck in RUNNING state from a previous crash
+                running_jobs = await svc.list_by_status(JobStatus.RUNNING)
+                for job in running_jobs:
+                    await svc.mark_failed(job.id, "reset: server restarted while job was running")
+                if running_jobs:
+                    logger.warning("WorkerManager reset {} stuck RUNNING jobs to failed", len(running_jobs))
+                pending_jobs = await svc.list_by_status(JobStatus.PENDING)
+                for job in pending_jobs:
+                    await self._dispatcher.enqueue(job.id)
+                    count += 1
+                await session.commit()
+            except Exception:
+                await session.rollback()
+                raise
+
+        if count:
+            logger.info("WorkerManager recovered {} pending jobs from DB", count)
+        return count
+
     async def retry_failed_jobs(self, session_factory: Callable | None = None) -> int:
         """Re-enqueue all jobs currently in FAILED status that can be retried.
 

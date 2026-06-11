@@ -37,28 +37,48 @@ function StatCard({
   value,
   sub,
   loading,
+  statusBadge,
+  valueColor,
 }: {
   icon: React.ReactNode;
   label: string;
   value: string | number;
   sub?: string;
   loading?: boolean;
+  statusBadge?: { ok: boolean };
+  valueColor?: string;
 }) {
   return (
     <motion.div
       variants={fadeUp}
       className="bg-[var(--color-bg-subtle)] border border-[var(--color-border)] rounded-xl p-5 hover:border-[var(--color-border-muted)] transition-colors duration-150"
     >
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex items-center justify-between mb-3">
         <span className="text-xs font-medium uppercase tracking-widest text-[var(--color-text-muted)]">
           {label}
         </span>
         <span className="text-[var(--color-text-muted)]">{icon}</span>
       </div>
       {loading ? (
-        <Skeleton className="h-7 w-12 mb-1.5" />
+        <Skeleton className="h-7 w-16 mb-1.5" />
+      ) : statusBadge !== undefined ? (
+        <div className="mb-1.5">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-sm font-medium border ${
+              statusBadge.ok
+                ? "bg-emerald-950/60 text-emerald-300 border-emerald-500/20"
+                : "bg-red-950/60 text-red-300 border-red-500/20"
+            }`}
+          >
+            <span
+              className={`size-1.5 rounded-full shrink-0 ${statusBadge.ok ? "bg-emerald-400" : "bg-red-400"}`}
+              aria-hidden="true"
+            />
+            {value}
+          </span>
+        </div>
       ) : (
-        <div className="text-[28px] font-semibold text-[var(--color-text-primary)] tabular-nums leading-none mb-1.5">
+        <div className={`text-[28px] font-semibold tabular-nums leading-none mb-1.5 ${valueColor ?? "text-[var(--color-text-primary)]"}`}>
           {value}
         </div>
       )}
@@ -156,6 +176,7 @@ export default function DashboardPage() {
           value={jobsLoading ? "—" : failedJobs}
           sub={failedJobs > 0 ? "need attention" : "all clear"}
           loading={jobsLoading}
+          valueColor={failedJobs > 0 ? "text-red-400" : undefined}
         />
         <StatCard
           icon={<Activity className="size-4" />}
@@ -163,6 +184,7 @@ export default function DashboardPage() {
           value={healthLoading ? "—" : health?.status === "ok" ? "Healthy" : "Degraded"}
           sub={healthLoading ? "" : `v${health?.version ?? "0.1.0"}`}
           loading={healthLoading}
+          statusBadge={healthLoading ? undefined : { ok: health?.status === "ok" }}
         />
       </motion.div>
 

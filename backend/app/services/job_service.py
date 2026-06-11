@@ -244,18 +244,46 @@ class JobService:
         return updated
 
     def can_retry(self, job: Job) -> bool:
-        """Return True if the job is eligible for a retry attempt.
-
-        A job can be retried when it has FAILED status and its retry_count
-        has not yet reached max_retries.
-
-        Args:
-            job: Job instance to check.
-
-        Returns:
-            True if retry is allowed.
-        """
         return job.status == JobStatus.FAILED and job.retry_count < job.max_retries
+
+    async def cancel_job(self, job_id: str) -> Job:
+        """Cancel a pending or running job by transitioning it to FAILED."""
+        job = await self._jobs.get(job_id)
+        if job is None:
+            raise ValueError(f"Job {job_id!r} not found")
+        if job.status not in (JobStatus.PENDING, JobStatus.RUNNING):
+            raise ValueError(
+                f"Job {job_id!r} cannot be cancelled (status={job.status!r})"
+            )
+        updated = await self._jobs.update(
+            job_id, {"status": JobStatus.FAILED, "error": "Cancelled by user"}
+        )
+        if updated is None:
+            raise ValueError(f"Job {job_id!r} not found")
+        await self._events.record(
+            EventType.JOB_FAILED,
+            entity_type="job",
+            entity_id=job_id,
+            data={"error": "Cancelled by user"},
+        )
+        logger.info("Job cancelled id={}", job_id)
+        return updated
+
+    async def delete_job(self, job_id: str) -> bool:
+        """Hard-delete a job and its logs. Running jobs cannot be deleted."""
+        job = await self._jobs.get(job_id)
+        if job is None:
+            raise ValueError(f"Job {job_id!r} not found")
+        if job.status == JobStatus.RUNNING:
+            raise ValueError(
+                f"Job {job_id!r} is currently running — cancel it first"
+            )
+        logs = await self._job_logs.list_by_job(job_id, limit=10_000)
+        for lg in logs:
+            await self._job_logs.delete(lg.id)
+        deleted = await self._jobs.delete(job_id)
+        logger.info("Job deleted id={}", job_id)
+        return deleted
 
     async def log(
         self,

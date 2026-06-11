@@ -10,6 +10,7 @@ Provides:
 
 from collections.abc import AsyncGenerator
 
+from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import (
     AsyncSession,
     async_sessionmaker,
@@ -19,7 +20,6 @@ from sqlalchemy.ext.asyncio import (
 from app.config import DB_URL
 
 # ── Engine ────────────────────────────────────────────────────────────────────
-# echo=False in production; set DB_ECHO=true in .env for SQL tracing.
 import os
 
 _echo: bool = os.environ.get("DB_ECHO", "").strip().lower() == "true"
@@ -27,9 +27,21 @@ _echo: bool = os.environ.get("DB_ECHO", "").strip().lower() == "true"
 engine = create_async_engine(
     DB_URL,
     echo=_echo,
-    # SQLite requires this pragma to enforce foreign keys at runtime.
-    connect_args={"check_same_thread": False},
+    connect_args={"check_same_thread": False, "timeout": 30},
 )
+
+# Apply WAL mode + busy_timeout + foreign_keys on EVERY new connection.
+# This is the correct way — init_db() only runs once on startup but SQLite
+# PRAGMAs are per-connection, so every connection the pool creates needs them.
+@event.listens_for(engine.sync_engine, "connect")
+def _set_sqlite_pragmas(dbapi_conn, connection_record):
+    cursor = dbapi_conn.cursor()
+    cursor.execute("PRAGMA journal_mode=WAL")
+    cursor.execute("PRAGMA busy_timeout=30000")
+    cursor.execute("PRAGMA foreign_keys=ON")
+    cursor.execute("PRAGMA synchronous=NORMAL")  # safe with WAL, faster
+    cursor.close()
+
 
 # ── Session factory ───────────────────────────────────────────────────────────
 AsyncSessionLocal = async_sessionmaker(
@@ -43,21 +55,7 @@ AsyncSessionLocal = async_sessionmaker(
 
 # ── FastAPI dependency ────────────────────────────────────────────────────────
 async def get_db() -> AsyncGenerator[AsyncSession, None]:
-    """Yield a database session for the duration of a single request.
-
-    Commits on clean exit; rolls back and re-raises on any exception.
-    Usage in routes::
-
-        @router.get("/items")
-        async def list_items(db: AsyncSession = Depends(get_db)):
-            ...
-
-    Yields:
-        AsyncSession scoped to the current request.
-
-    Raises:
-        Any exception raised inside the route handler after rolling back.
-    """
+    """Yield a database session for the duration of a single request."""
     async with AsyncSessionLocal() as session:
         try:
             yield session
@@ -69,20 +67,10 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
 # ── Table creation ────────────────────────────────────────────────────────────
 async def init_db() -> None:
-    """Create all tables that do not yet exist.
-
-    Called once during application startup (lifespan).  In production,
-    Alembic migrations are the authoritative schema manager; this function
-    is a convenient fallback for fresh installs and test environments.
-    """
-    # Import all models so Base.metadata knows about every table.
+    """Create all tables that do not yet exist."""
     import app.models  # noqa: F401
 
     from app.models.base import Base
 
     async with engine.begin() as conn:
-        # Enable foreign key enforcement for this connection.
-        await conn.execute(
-            __import__("sqlalchemy").text("PRAGMA foreign_keys = ON")
-        )
         await conn.run_sync(Base.metadata.create_all)

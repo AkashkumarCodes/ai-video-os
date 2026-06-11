@@ -106,6 +106,20 @@ body {
   color: var(--color-text-primary);
 }
 
+/* ── Vercel-style stacked elevation shadows ─────────────────── */
+.shadow-card {
+  box-shadow:
+    inset 0 0 0 1px rgba(255,255,255,0.04),
+    0 1px 1px rgba(0,0,0,0.18),
+    0 2px 4px rgba(0,0,0,0.14);
+}
+.shadow-card-raised {
+  box-shadow:
+    inset 0 0 0 1px rgba(255,255,255,0.06),
+    0 2px 4px rgba(0,0,0,0.22),
+    0 8px 16px -4px rgba(0,0,0,0.18);
+}
+
 /* ── Pulse dot for "running" status ────────────────────────── */
 @keyframes status-pulse {
   0%, 100% { opacity: 1; }

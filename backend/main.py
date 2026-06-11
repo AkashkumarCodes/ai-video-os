@@ -17,6 +17,8 @@ from app.routes.system import router as system_router
 from app.routes.projects import router as projects_router
 from app.routes.assets import router as assets_router
 from app.routes.jobs import router as jobs_router
+from app.routes.channels import router as channels_router
+from app.routes.videos import router as videos_router
 
 
 @asynccontextmanager
@@ -26,6 +28,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     manager = WorkerManager(AsyncSessionLocal, config.JOB_WORKER_COUNT)
     await manager.start()
+    await manager.recover_pending_jobs()
     app.state.queue = manager
 
     yield
@@ -55,6 +58,8 @@ def create_app() -> FastAPI:
     app.include_router(projects_router)
     app.include_router(assets_router)
     app.include_router(jobs_router)
+    app.include_router(channels_router)
+    app.include_router(videos_router)
 
     return app
 

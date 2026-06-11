@@ -6,6 +6,7 @@ interface CardProps {
   variant?: "default" | "muted" | "accent" | "danger" | "success";
   padding?: "sm" | "md" | "lg";
   hover?: boolean;
+  raised?: boolean;
 }
 
 export function Card({
@@ -14,6 +15,7 @@ export function Card({
   variant = "default",
   padding = "md",
   hover = false,
+  raised = false,
 }: CardProps) {
   const variants = {
     default: "bg-[var(--color-bg-subtle)] border border-[var(--color-border)]",
@@ -35,6 +37,7 @@ export function Card({
         "rounded-xl",
         variants[variant],
         paddings[padding],
+        raised ? "shadow-card-raised" : "shadow-card",
         hover && "transition-colors duration-150 hover:border-[var(--color-border-muted)] cursor-pointer",
         className
       )}
@@ -54,7 +57,7 @@ export function CardHeader({ title, description, action }: CardHeaderProps) {
   return (
     <div className="flex items-start justify-between gap-4 mb-5">
       <div>
-        <h2 className="text-base font-medium text-[var(--color-text-primary)]">{title}</h2>
+        <h2 className="text-base font-semibold tracking-[-0.3px] text-[var(--color-text-primary)]">{title}</h2>
         {description && (
           <p className="text-sm text-[var(--color-text-secondary)] mt-0.5">{description}</p>
         )}

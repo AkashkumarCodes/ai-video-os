@@ -1,9 +1,4 @@
-"""Async worker — processes one job at a time from the dispatcher.
-
-Each job gets its own database session to avoid cross-job state bleed.
-Handlers are placeholders; real implementations will be wired in later
-phases when yt-dlp / FFmpeg / Claude are introduced.
-"""
+"""Async worker — processes one job at a time from the dispatcher."""
 
 import asyncio
 from collections.abc import Callable
@@ -18,18 +13,92 @@ from app.queue.dispatcher import Dispatcher
 from app.registry import create_registry
 
 
-# ── Placeholder handlers ──────────────────────────────────────────────────────
-# Maps job type → coroutine that accepts a payload dict and returns a result.
-# Replace each stub with the real implementation in a future phase.
+# ── Handlers ──────────────────────────────────────────────────────────────────
 
 async def _placeholder(job_type: str, payload: dict | None) -> dict:
-    """Generic placeholder: yields to the event loop and returns a stub result."""
     await asyncio.sleep(0)
     return {"status": "placeholder", "job_type": job_type}
 
 
+async def _analyze_channel(job_type: str, payload: dict | None, session_factory: Callable) -> dict:
+    channel_id: str | None = (payload or {}).get("channel_id")
+    url: str | None = (payload or {}).get("url")
+    max_videos: int = int((payload or {}).get("max_videos", 10))
+    video_selection: str = str((payload or {}).get("video_selection", "latest"))
+    content_type: str = str((payload or {}).get("content_type", "videos"))
+
+    if channel_id is None or url is None:
+        await asyncio.sleep(0)
+        return {"status": "failed", "job_type": job_type, "note": "missing channel_id or url in payload"}
+
+    async with _session(session_factory) as session:
+        registry = create_registry(session)
+        result = await registry.youtube_collector.analyze_channel(
+            channel_id, url,
+            max_videos=max_videos,
+            video_selection=video_selection,
+            content_type=content_type,
+        )
+    return result
+
+
+async def _transcribe_video(job_type: str, payload: dict | None, session_factory: Callable) -> dict:
+    video_id: str | None = (payload or {}).get("video_id")
+    url: str | None = (payload or {}).get("url")
+
+    if video_id is None or url is None:
+        await asyncio.sleep(0)
+        return {"status": "failed", "job_type": job_type, "note": "missing video_id or url in payload"}
+
+    async with _session(session_factory) as session:
+        registry = create_registry(session)
+        segments = await registry.video_analysis.extract_transcript(
+            video_id, None  # type: ignore[arg-type]
+        )
+    return {"video_id": video_id, "segments": len(segments)}
+
+
+async def _detect_scenes(job_type: str, payload: dict | None, session_factory: Callable) -> dict:
+    video_id: str | None = (payload or {}).get("video_id")
+    url: str | None = (payload or {}).get("url")
+
+    if video_id is None or url is None:
+        await asyncio.sleep(0)
+        return {"status": "failed", "job_type": job_type, "note": "missing video_id or url in payload"}
+
+    async with _session(session_factory) as session:
+        registry = create_registry(session)
+        scenes = await registry.video_analysis.detect_scenes(
+            video_id, None  # type: ignore[arg-type]
+        )
+    return {"video_id": video_id, "scenes": len(scenes)}
+
+
+async def _extract_events(job_type: str, payload: dict | None, session_factory: Callable) -> dict:
+    video_id: str | None = (payload or {}).get("video_id")
+    url: str | None = (payload or {}).get("url")
+
+    if video_id is None or url is None:
+        await asyncio.sleep(0)
+        return {"status": "failed", "job_type": job_type, "note": "missing video_id or url in payload"}
+
+    async with _session(session_factory) as session:
+        registry = create_registry(session)
+        result = await registry.video_analysis.analyse_video(video_id, url)
+    return result
+
+
+_VIDEO_JOB_TYPES = {
+    str(JobType.TRANSCRIBE_VIDEO),
+    str(JobType.DETECT_SCENES),
+    str(JobType.EXTRACT_EVENTS),
+}
+
 _HANDLER_MAP: dict[str, Callable[..., Any]] = {
-    str(JobType.ANALYZE_CHANNEL):    _placeholder,
+    str(JobType.ANALYZE_CHANNEL):    _analyze_channel,
+    str(JobType.TRANSCRIBE_VIDEO):   _transcribe_video,
+    str(JobType.DETECT_SCENES):      _detect_scenes,
+    str(JobType.EXTRACT_EVENTS):     _extract_events,
     str(JobType.ANALYZE_GAMEPLAY):   _placeholder,
     str(JobType.BUILD_CREATOR_DNA):  _placeholder,
     str(JobType.GENERATE_IDEAS):     _placeholder,
@@ -37,12 +106,18 @@ _HANDLER_MAP: dict[str, Callable[..., Any]] = {
     str(JobType.RENDER_VIDEO):       _placeholder,
 }
 
+_SESSION_FACTORY_TYPES = {
+    str(JobType.ANALYZE_CHANNEL),
+    str(JobType.TRANSCRIBE_VIDEO),
+    str(JobType.DETECT_SCENES),
+    str(JobType.EXTRACT_EVENTS),
+}
+
 
 # ── Session helper ────────────────────────────────────────────────────────────
 
 @asynccontextmanager
 async def _session(session_factory: Callable):
-    """Open a session, commit on clean exit, rollback on error."""
     async with session_factory() as s:
         try:
             yield s
@@ -54,50 +129,62 @@ async def _session(session_factory: Callable):
 
 # ── Core job processor ────────────────────────────────────────────────────────
 
+async def _record_failure(job_id: str, error_msg: str, session_factory: Callable) -> None:
+    """Write mark_failed + error log using a fresh session. Never raises."""
+    try:
+        async with _session(session_factory) as s:
+            svc = create_registry(s).job_service
+            await svc.mark_failed(job_id, error_msg)
+            await svc.log(job_id, JobLogLevel.ERROR, error_msg)
+    except Exception:
+        logger.exception("Worker: could not record failure for job_id={}", job_id)
+
+
 async def process_job(job_id: str, session_factory: Callable) -> None:
-    """Drive a single job through its full lifecycle.
-
-    Opens a dedicated session, transitions the job through
-    PENDING → RUNNING → COMPLETED (or FAILED), logs each step,
-    and commits atomically.
-
-    Args:
-        job_id: UUID of the job to execute.
-        session_factory: Callable returning an async session context manager.
-    """
+    # ── 1. Fetch job metadata (short session, commits immediately) ─────────────
     async with _session(session_factory) as session:
-        registry = create_registry(session)
-        svc = registry.job_service
-
+        svc = create_registry(session).job_service
         job = await svc.get(job_id)
         if job is None:
             logger.warning("Worker: unknown job_id={} — skipping", job_id)
             return
-
         job_type = str(job.type)
+        payload = job.payload
         handler = _HANDLER_MAP.get(job_type)
 
-        try:
+    # ── 2. Mark running (short session, commits before handler starts) ─────────
+    try:
+        async with _session(session_factory) as session:
+            svc = create_registry(session).job_service
             await svc.mark_running(job_id)
             await svc.log(job_id, JobLogLevel.INFO, f"Starting {job_type}")
+    except Exception as exc:
+        error_msg = str(exc) or repr(exc)
+        logger.error("Job {} ({}) failed to mark running: {}", job_id, job_type, error_msg)
+        await _record_failure(job_id, error_msg, session_factory)
+        return
 
-            if handler is not None:
-                result = await handler(job_type, job.payload)
+    # ── 3. Execute handler (no session held open across external I/O) ──────────
+    try:
+        if handler is not None:
+            if job_type in _SESSION_FACTORY_TYPES:
+                result = await handler(job_type, payload, session_factory)
             else:
-                result = {"status": "placeholder", "job_type": job_type, "note": "no handler registered"}
+                result = await handler(job_type, payload)
+        else:
+            result = {"status": "placeholder", "job_type": job_type, "note": "no handler registered"}
 
+        # ── 4. Mark completed (fresh short session) ────────────────────────────
+        async with _session(session_factory) as session:
+            svc = create_registry(session).job_service
             await svc.mark_completed(job_id, result=result)
             await svc.log(job_id, JobLogLevel.INFO, "Completed")
-            logger.info("Job {} ({}) completed", job_id, job_type)
+        logger.info("Job {} ({}) completed", job_id, job_type)
 
-        except Exception as exc:
-            error_msg = str(exc) or repr(exc)
-            logger.error("Job {} ({}) failed: {}", job_id, job_type, error_msg)
-
-            # Best-effort: record the failure; if this also throws we let the
-            # outer _session rollback clean up.
-            await svc.mark_failed(job_id, error_msg)
-            await svc.log(job_id, JobLogLevel.ERROR, error_msg)
+    except Exception as exc:
+        error_msg = str(exc) or repr(exc)
+        logger.error("Job {} ({}) failed: {}", job_id, job_type, error_msg)
+        await _record_failure(job_id, error_msg, session_factory)
 
 
 # ── Worker loop ───────────────────────────────────────────────────────────────
@@ -107,15 +194,6 @@ async def worker_loop(
     worker_id: int,
     session_factory: Callable,
 ) -> None:
-    """Continuously pull jobs from the dispatcher and process them.
-
-    Runs until cancelled (graceful shutdown via WorkerManager.stop()).
-
-    Args:
-        dispatcher: Dispatcher to pull job IDs from.
-        worker_id: Integer label used in log messages.
-        session_factory: Passed through to process_job for each job.
-    """
     logger.info("Worker-{} started", worker_id)
     try:
         while True:

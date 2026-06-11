@@ -2,11 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, FolderOpen, Cpu, Activity } from "lucide-react";
+import { LayoutDashboard, FolderOpen, Cpu, Activity, Youtube } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const NAV = [
   { href: "/",         label: "Dashboard", icon: LayoutDashboard },
+  { href: "/channels", label: "Channels",  icon: Youtube },
   { href: "/projects", label: "Projects",  icon: FolderOpen },
   { href: "/jobs",     label: "Jobs",      icon: Cpu },
   { href: "/system",   label: "System",    icon: Activity },
@@ -16,7 +17,10 @@ export function Sidebar() {
   const pathname = usePathname();
 
   return (
-    <aside className="fixed inset-y-0 left-0 z-30 flex w-[220px] flex-col bg-[var(--color-bg-subtle)] border-r border-[var(--color-border)]">
+    <aside
+      className="sticky top-0 h-screen shrink-0 flex flex-col w-[240px] bg-[var(--color-bg-subtle)] border-r border-[var(--color-border)] overflow-y-auto"
+      style={{ zIndex: 30 }}
+    >
       {/* Brand */}
       <div className="flex h-[56px] items-center gap-2.5 px-4 border-b border-[var(--color-border)] shrink-0">
         <div className="flex size-6 items-center justify-center rounded-md bg-[var(--color-accent)] shrink-0">
@@ -41,12 +45,18 @@ export function Sidebar() {
                   href={href}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "flex items-center gap-2.5 px-3 py-2 rounded-lg text-[13px] transition-all duration-150",
+                    "relative flex items-center gap-2.5 px-3 py-2 rounded-[6px] text-[13px] transition-all duration-150",
                     active
-                      ? "bg-[var(--color-accent-muted)] text-[var(--color-accent-text)] font-medium"
+                      ? "bg-[var(--color-bg-overlay)] text-[var(--color-text-primary)] font-medium"
                       : "text-[var(--color-text-secondary)] hover:text-[var(--color-text-primary)] hover:bg-[var(--color-bg-overlay)]"
                   )}
                 >
+                  {active && (
+                    <span
+                      className="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-4 rounded-full bg-[var(--color-accent)]"
+                      aria-hidden="true"
+                    />
+                  )}
                   <Icon
                     aria-hidden="true"
                     className={cn("size-[15px] shrink-0", active ? "text-[var(--color-accent)]" : "")}

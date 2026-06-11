@@ -12,6 +12,9 @@ class JobType(StrEnum):
     """Supported background job types."""
 
     ANALYZE_CHANNEL = "analyze_channel"
+    TRANSCRIBE_VIDEO = "transcribe_video"
+    DETECT_SCENES = "detect_scenes"
+    EXTRACT_EVENTS = "extract_events"
     ANALYZE_GAMEPLAY = "analyze_gameplay"
     BUILD_CREATOR_DNA = "build_creator_dna"
     GENERATE_IDEAS = "generate_ideas"
@@ -94,3 +97,16 @@ class AnalysisType(StrEnum):
     TREND = "trend"
     GAMEPLAY = "gameplay"
     BLUEPRINT = "blueprint"
+
+
+class VideoEventType(StrEnum):
+    """Rule-based video event types detected during analysis."""
+
+    HOOK = "HOOK"
+    PAYOFF = "PAYOFF"
+    CUT = "CUT"
+    CTA = "CTA"
+    TRANSITION = "TRANSITION"
+    JOKE = "JOKE"
+    SURPRISE = "SURPRISE"
+    EMOTIONAL_PEAK = "EMOTIONAL_PEAK"

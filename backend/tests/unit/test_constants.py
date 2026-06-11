@@ -37,6 +37,9 @@ class TestJobType:
     def test_required_members_present(self) -> None:
         expected = {
             "analyze_channel",
+            "transcribe_video",
+            "detect_scenes",
+            "extract_events",
             "analyze_gameplay",
             "build_creator_dna",
             "generate_ideas",

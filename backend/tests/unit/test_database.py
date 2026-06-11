@@ -60,7 +60,11 @@ class TestTablesExist:
 
     @pytest.mark.asyncio
     async def test_all_tables_created(self, db_engine) -> None:
-        expected = {"projects", "assets", "jobs", "job_logs", "settings", "system_events"}
+        expected = {
+            "projects", "assets", "jobs", "job_logs", "settings", "system_events",
+            "channels", "channel_videos", "channel_analyses",
+            "video_transcripts", "video_scenes", "video_events",
+        }
         async with db_engine.connect() as conn:
             table_names = await conn.run_sync(
                 lambda sync_conn: set(inspect(sync_conn).get_table_names())
